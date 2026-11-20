@@ -1,0 +1,6 @@
+{
+  "name": "built-ts6-fixture",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/src/index.js"
+}

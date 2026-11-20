@@ -1,0 +1,9 @@
+{
+  "name": "tsx-fixture",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./widgets": "./dist/widgets.js"
+  }
+}

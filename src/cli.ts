@@ -1,0 +1,265 @@
+#!/usr/bin/env node
+import parser from "@typescript-eslint/parser";
+import { existsSync } from "node:fs";
+import { parse, resolve } from "node:path";
+import { TSESLint } from "@typescript-eslint/utils";
+import { detectAgentCaller, writeAgentFindings } from "./agent.ts";
+import { commonAncestor } from "./program.ts";
+import { agentLoneImpl } from "./rules/loneimpl.ts";
+import { agentLoneParam } from "./rules/loneparam.ts";
+import { agentPassthrough } from "./rules/passthrough.ts";
+import { agentStubBody } from "./rules/stubbody.ts";
+
+/**
+ * Leveled diagnostics about the run. They go to stderr so stdout stays free
+ * of anything but the help text, the way the Go tool keeps its streams apart.
+ */
+const log = {
+  warn: (message: string): void => {
+    process.stderr.write(`W: ${message}\n`);
+  },
+  error: (message: string): void => {
+    process.stderr.write(`E: ${message}\n`);
+  },
+};
+
+/**
+ * The ESLint plugin. Rule names match the Go analyzer names so a suppression
+ * reads the same in both tools, as `cairnlint/agentstubbody` here.
+ */
+const plugin = {
+  meta: { name: "cairnlint" },
+  rules: {
+    agentstubbody: agentStubBody,
+    agentloneimpl: agentLoneImpl,
+    agentpassthrough: agentPassthrough,
+    agentloneparam: agentLoneParam,
+  },
+};
+
+/**
+ * Exit codes follow the Go tool's multichecker: 1 for a failed run, 2 for bad
+ * usage, 3 for findings printed because the findings file could not be written.
+ */
+const exitFailure = 1;
+const exitUsage = 2;
+const exitFindings = 3;
+
+const usage = `Usage: cairnlint-ts [--agent] <path>...
+
+Lints the TypeScript files under each path with cairnlint's heuristic rules.
+Type information comes from the tsconfig.json nearest each file.
+
+Options:
+  --agent, -agent  Turn on agent mode. It also turns on when an AI coding
+                   tool's variable is set, such as CLAUDECODE, or
+                   CAIRNLINT_AGENT=1.
+  --help, -h       Print this help.
+
+Agent-mode findings go to a temp file, and one stderr line names it:
+  [agent] heuristic findings written to <file>
+
+Suppress a finding with an ESLint comment naming the rule:
+  // eslint-disable-next-line cairnlint/agentstubbody -- reason
+
+Rules: cairnlint/agentstubbody, cairnlint/agentloneimpl,
+cairnlint/agentpassthrough, cairnlint/agentloneparam.
+`;
+
+interface Invocation {
+  agent: boolean;
+  help: boolean;
+  paths: string[];
+  unknown: string[];
+}
+
+function parseArgs(args: readonly string[]): Invocation {
+  const invocation: Invocation = { agent: false, help: false, paths: [], unknown: [] };
+  for (const arg of args) {
+    if (arg === "--agent" || arg === "-agent") {
+      invocation.agent = true;
+    } else if (arg === "--help" || arg === "-h") {
+      invocation.help = true;
+    } else if (arg.startsWith("-")) {
+      invocation.unknown.push(arg);
+    } else {
+      invocation.paths.push(arg);
+    }
+  }
+
+  return invocation;
+}
+
+/**
+ * Builds the config the tool lints with. The linted project's own ESLint
+ * config is never read: its plugins are not installed here, and its rules
+ * are not this tool's business.
+ */
+function lintConfig(cwd: string): TSESLint.FlatConfig.ConfigArray {
+  return [
+    // ESLint lints JavaScript files by default; this tool has nothing to say about them.
+    { ignores: ["**/*.d.ts", "**/*.{js,cjs,mjs,jsx}"] },
+    {
+      files: ["**/*.{ts,tsx,mts,cts}"],
+      // The project service looks for a tsconfig.json no higher than
+      // tsconfigRootDir. The filesystem root lets a package directory in a
+      // monorepo find the tsconfig.json at the repository root, as tsc does.
+      languageOptions: {
+        parser,
+        parserOptions: { projectService: true, tsconfigRootDir: parse(cwd).root },
+      },
+      plugins: { cairnlint: plugin },
+      // The project's disable comments name rules this tool does not run,
+      // so reporting them as unused would be noise on every file.
+      linterOptions: { reportUnusedDisableDirectives: "off", reportUnusedInlineConfigs: "off" },
+      rules: Object.fromEntries(
+        Object.keys(plugin.rules).map((name) => [`cairnlint/${name}`, "error"]),
+      ),
+    },
+  ];
+}
+
+interface Sorted {
+  findings: string[];
+  failures: string[];
+}
+
+type LintMessage = TSESLint.ESLint.LintResult["messages"][number];
+
+function sortMessages(results: readonly TSESLint.ESLint.LintResult[]): Sorted {
+  const sorted: Sorted = { findings: [], failures: [] };
+  const located = results.flatMap((result) =>
+    result.messages.map((message) => ({ filePath: result.filePath, message })),
+  );
+  for (const { filePath, message } of located) {
+    if (isProjectSetupMessage(message)) {
+      continue;
+    }
+
+    const target = isFinding(message) ? sorted.findings : sorted.failures;
+    target.push(formatMessage(filePath, message));
+  }
+
+  return sorted;
+}
+
+// The line format is the Go tool's `file:line:column: message`, so a caller
+// that already reads cairnlint's agent file reads this one unchanged. A
+// parser failure such as a file outside every tsconfig carries no position,
+// despite the type saying otherwise.
+function formatMessage(filePath: string, message: LintMessage): string {
+  const position = Number.isInteger(message.line)
+    ? `${filePath}:${message.line}:${message.column}`
+    : filePath;
+
+  return `${position}: ${message.message}`;
+}
+
+function isOwnRule(ruleId: string | null): boolean {
+  return ruleId?.startsWith("cairnlint/") === true;
+}
+
+// A cairnlint rule's lookup failure is a misspelled name in a disable
+// comment, not a finding, so it fails the run instead.
+function isFinding(message: LintMessage): boolean {
+  return isOwnRule(message.ruleId) && !isRuleLookup(message);
+}
+
+function isRuleLookup(message: LintMessage): boolean {
+  return message.message === `Definition for rule '${message.ruleId}' was not found.`;
+}
+
+/**
+ * Messages about the project's own ESLint setup, which this tool leaves
+ * alone: a disable comment naming a rule from a plugin it never loads, such
+ * as `react/jsx-key`, and an `eslint-env` comment that ESLint 10 rejects.
+ * The rules still run on a file that holds either one.
+ */
+function isProjectSetupMessage(message: LintMessage): boolean {
+  if (message.ruleId === null) {
+    return message.message.startsWith("/* eslint-env */ comments are no longer supported");
+  }
+
+  return !isOwnRule(message.ruleId) && isRuleLookup(message);
+}
+
+// A finding the file cannot take falls back to stderr, where the Go tool
+// prints its own fallback, because losing it would be worse.
+function deliverFindings(findings: readonly string[]): boolean {
+  try {
+    const path = writeAgentFindings(findings);
+    // This exact line is the contract callers parse, so it skips the logger's level prefix.
+    process.stderr.write(`[agent] heuristic findings written to ${path}\n`);
+    return false;
+  } catch (error) {
+    log.warn(`cannot write the agent findings file, printing findings instead: ${String(error)}`);
+    process.stderr.write(findings.map((line) => `${line}\n`).join(""));
+    return true;
+  }
+}
+
+async function main(args: readonly string[]): Promise<number> {
+  const invocation = parseArgs(args);
+  if (invocation.help) {
+    process.stdout.write(usage);
+    return 0;
+  }
+
+  if (invocation.unknown.length > 0 || invocation.paths.length === 0) {
+    const problem =
+      invocation.unknown.length > 0
+        ? `unknown flag ${invocation.unknown.join(", ")}`
+        : "no paths given";
+    log.error(`${problem}\n${usage}`);
+    return exitUsage;
+  }
+
+  // Every rule so far is agent-tier, so outside agent mode there is nothing to run.
+  if (!invocation.agent && !detectAgentCaller(process.env)) {
+    log.warn("no rules run outside agent mode; pass --agent or set CAIRNLINT_AGENT=1");
+    return 0;
+  }
+
+  const paths = invocation.paths.map((path) => resolve(path));
+  const missing = paths.filter((path) => !existsSync(path));
+  if (missing.length > 0) {
+    for (const path of missing) {
+      log.error(`${path}: no such file or directory`);
+    }
+    return exitFailure;
+  }
+
+  // ESLint refuses files outside its cwd, so the lint runs from the deepest
+  // directory that holds every path. One root keeps one TypeScript project
+  // service, so paths in the same project share one program.
+  const root = commonAncestor(paths);
+  const eslint = new TSESLint.ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: lintConfig(root),
+    // A path holding no TypeScript, such as a JavaScript-only directory or a
+    // .d.ts file, has nothing to report rather than being an error.
+    errorOnUnmatchedPattern: false,
+    warnIgnored: false,
+    // A project's inline `/* eslint no-console: "error" */` would otherwise switch on a core rule here.
+    ruleFilter: ({ ruleId }) => isOwnRule(ruleId),
+  });
+  const { findings, failures } = sortMessages(await eslint.lintFiles(paths));
+  for (const failure of failures) {
+    log.error(failure);
+  }
+
+  const printed = findings.length > 0 && deliverFindings(findings);
+  if (failures.length > 0) {
+    return exitFailure;
+  }
+
+  return printed ? exitFindings : 0;
+}
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  log.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = exitFailure;
+}

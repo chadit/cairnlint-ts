@@ -1,0 +1,6 @@
+{
+  "name": "built-ts5-fixture",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js"
+}

@@ -1,0 +1,5 @@
+{
+  "name": "entry-fixture",
+  "private": true,
+  "main": "src/index.ts"
+}

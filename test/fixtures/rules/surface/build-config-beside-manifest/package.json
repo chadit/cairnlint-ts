@@ -1,0 +1,8 @@
+{
+  "name": "build-config-beside-manifest-fixture",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tool": "dist/cli.js"
+  }
+}

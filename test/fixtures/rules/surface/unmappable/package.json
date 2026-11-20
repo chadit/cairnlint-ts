@@ -1,0 +1,5 @@
+{
+  "name": "unmappable-fixture",
+  "private": true,
+  "main": "lib/missing.js"
+}

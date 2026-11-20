@@ -1,0 +1,38 @@
+{
+  "name": "cairnlint-ts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Heuristic TypeScript lints for AI-written code, run through ESLint",
+  "license": "UNLICENSED",
+  "bin": {
+    "cairnlint-ts": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "node --test --import ./test/setup.ts \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@typescript-eslint/parser": "8.73.0",
+    "@typescript-eslint/utils": "8.73.0",
+    "eslint": "10.15.0",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@typescript-eslint/rule-tester": "8.73.0",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
