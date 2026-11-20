@@ -7,7 +7,7 @@ import { RuleTester } from "@typescript-eslint/rule-tester";
  * project for `file.ts`; cross-file cases name a file under `src/`, which the
  * fixture's tsconfig includes alongside its siblings on disk.
  */
-export const fixtureRoot = join(import.meta.dirname, "fixtures", "rules");
+export const fixtureRoot = join(import.meta.dirname, "testdata", "rules");
 
 /** A RuleTester with type information from the fixture project. */
 export function typedRuleTester(): RuleTester {

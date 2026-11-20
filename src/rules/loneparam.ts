@@ -136,12 +136,10 @@ function nameOf(node: CalleeDeclaration, fn: ts.SignatureDeclaration): CalleeSha
   return undefined;
 }
 
-// A rest parameter has no fixed position to compare across call sites, and a
-// method that overrides or implements a base member is also called through
+// A method that overrides or implements a base member is also called through
 // the base type, where its symbol never appears.
 function isCountable(checker: ts.TypeChecker, node: ts.Node, fn: ts.SignatureDeclaration): boolean {
-  const params = positionalParams(fn);
-  if (params.length === 0 || params.some((param) => param.dotDotDotToken !== undefined)) {
+  if (positionalParams(fn).length === 0) {
     return false;
   }
 
@@ -162,10 +160,14 @@ function overridesBase(checker: ts.TypeChecker, method: ts.MethodDeclaration): b
   return bases.some((base) => checker.getPropertyOfType(base, name) !== undefined);
 }
 
-// TypeScript's `this` parameter is a type annotation, never an argument.
+// TypeScript's `this` parameter is a type annotation, never an argument. A
+// rest parameter has no fixed position to compare across call sites, and as
+// the last parameter it leaves the positions before it intact.
 function positionalParams(fn: ts.SignatureDeclaration): readonly ts.ParameterDeclaration[] {
   return fn.parameters.filter(
-    (param) => !(ts.isIdentifier(param.name) && param.name.text === "this"),
+    (param) =>
+      !(ts.isIdentifier(param.name) && param.name.text === "this") &&
+      param.dotDotDotToken === undefined,
   );
 }
 

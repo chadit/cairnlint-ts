@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { agentEnvVars } from "../src/agent.ts";
 
 const cli = join(import.meta.dirname, "..", "src", "cli.ts");
-const project = join(import.meta.dirname, "fixtures", "project");
+const project = join(import.meta.dirname, "testdata", "project");
 
 interface Run {
   status: number | null;
@@ -87,7 +87,7 @@ describe("cairnlint-ts CLI", () => {
   });
 
   it("lints a package directory whose only tsconfig.json is at the monorepo root", () => {
-    const monorepo = join(import.meta.dirname, "fixtures", "monorepo");
+    const monorepo = join(import.meta.dirname, "testdata", "monorepo");
     const run = runCli(["--agent", "packages/foo/src"], {}, monorepo);
 
     assert.deepEqual(writtenFindings(run), [
@@ -175,14 +175,22 @@ describe("cairnlint-ts CLI", () => {
     assert.deepEqual(findingsFiles(run.tempDir), []);
   });
 
-  it("fails the run for a file outside every tsconfig", () => {
+  it("warns about a file outside every tsconfig and skips it", () => {
     const run = runCli(["--agent", "outside"]);
 
-    assert.equal(run.status, 1);
-    assert.match(
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(
       run.stderr,
-      /^E: \S+\/outside\/loose\.ts: Parsing error: .+ was not found by the project service/m,
+      `W: ${join(project, "outside", "loose.ts")}: no tsconfig.json includes this file, skipped\n`,
     );
+    assert.deepEqual(findingsFiles(run.tempDir), []);
+  });
+
+  it("keeps checking the other paths after skipping a file outside every tsconfig", () => {
+    const run = runCli(["--agent", "outside", "src"]);
+
+    assert.match(run.stderr, /^W: \S+\/outside\/loose\.ts: no tsconfig\.json includes this file/m);
+    assert.deepEqual(writtenFindings(run), srcFindings);
   });
 
   it("rejects an unknown flag as a usage error", () => {

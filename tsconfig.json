@@ -21,5 +21,5 @@
     "rootDir": "."
   },
   "include": ["src", "test"],
-  "exclude": ["test/fixtures"]
+  "exclude": ["test/testdata"]
 }

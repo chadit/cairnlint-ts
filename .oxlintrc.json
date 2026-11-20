@@ -1,3 +1,3 @@
 {
-  "ignorePatterns": ["test/fixtures/**/*.ts", "test/fixtures/**/*.tsx"]
+  "ignorePatterns": ["test/testdata/**/*.ts", "test/testdata/**/*.tsx"]
 }

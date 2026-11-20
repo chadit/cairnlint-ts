@@ -23,8 +23,8 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       code: `${render}export const page = render("a", true);\nexport const footer = render("b", true);\nexport const handlers = [render];`,
     },
     {
-      name: "a rest parameter has no fixed position",
-      code: "function join(sep: string, ...parts: string[]): string {\n  return parts.join(sep);\n}\nexport const a = join(',', 'x');\nexport const b = join(',', 'y');",
+      name: "a function whose only parameter is a rest parameter has nothing to report",
+      code: "function sum(...values: number[]): number {\n  return values.length;\n}\nexport const a = sum(1, 2);\nexport const b = sum(1, 2);",
     },
     {
       name: "an omitted optional argument leaves the value unknown",
@@ -340,6 +340,19 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
           data: {
             message:
               "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          },
+        },
+      ],
+    },
+    {
+      name: "a parameter before a rest parameter is reported, the rest parameter is not",
+      code: "function join(sep: string, ...parts: string[]): string {\n  return parts.join(sep);\n}\nexport const a = join(',', 'x', 'y');\nexport const b = join(',', 'x', 'y');",
+      errors: [
+        {
+          messageId: "loneParam",
+          data: {
+            message:
+              '[agent] parameter sep of join receives "," at all 2 call sites in this program; the choice it encodes is never made',
           },
         },
       ],

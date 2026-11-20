@@ -122,17 +122,23 @@ function lintConfig(cwd: string): TSESLint.FlatConfig.ConfigArray {
 interface Sorted {
   findings: string[];
   failures: string[];
+  skipped: string[];
 }
 
 type LintMessage = TSESLint.ESLint.LintResult["messages"][number];
 
 function sortMessages(results: readonly TSESLint.ESLint.LintResult[]): Sorted {
-  const sorted: Sorted = { findings: [], failures: [] };
+  const sorted: Sorted = { findings: [], failures: [], skipped: [] };
   const located = results.flatMap((result) =>
     result.messages.map((message) => ({ filePath: result.filePath, message })),
   );
   for (const { filePath, message } of located) {
     if (isProjectSetupMessage(message)) {
+      continue;
+    }
+
+    if (isOutsideProject(message)) {
+      sorted.skipped.push(filePath);
       continue;
     }
 
@@ -145,14 +151,20 @@ function sortMessages(results: readonly TSESLint.ESLint.LintResult[]): Sorted {
 
 // The line format is the Go tool's `file:line:column: message`, so a caller
 // that already reads cairnlint's agent file reads this one unchanged. A
-// parser failure such as a file outside every tsconfig carries no position,
-// despite the type saying otherwise.
+// parser failure can carry no position, despite the type saying otherwise.
 function formatMessage(filePath: string, message: LintMessage): string {
   const position = Number.isInteger(message.line)
     ? `${filePath}:${message.line}:${message.column}`
     : filePath;
 
   return `${position}: ${message.message}`;
+}
+
+// typescript-eslint reports a file no tsconfig.json includes, such as a
+// vite.config.ts a project leaves out, as a parse failure. The rules need
+// type information that file lacks, so it is skipped with a warning instead.
+function isOutsideProject(message: LintMessage): boolean {
+  return message.fatal === true && message.message.includes("was not found by the project service");
 }
 
 function isOwnRule(ruleId: string | null): boolean {
@@ -244,7 +256,11 @@ async function main(args: readonly string[]): Promise<number> {
     // A project's inline `/* eslint no-console: "error" */` would otherwise switch on a core rule here.
     ruleFilter: ({ ruleId }) => isOwnRule(ruleId),
   });
-  const { findings, failures } = sortMessages(await eslint.lintFiles(paths));
+  const { findings, failures, skipped } = sortMessages(await eslint.lintFiles(paths));
+  for (const file of skipped) {
+    log.warn(`${file}: no tsconfig.json includes this file, skipped`);
+  }
+
   for (const failure of failures) {
     log.error(failure);
   }
