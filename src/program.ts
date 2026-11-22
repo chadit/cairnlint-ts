@@ -111,3 +111,91 @@ export function commonAncestor(files: readonly string[]): string {
 
   return shared.length > 1 ? shared.join(sep) : sep;
 }
+
+/** Reports whether a type declares a member called name that is not optional. */
+export function declaresRequired(checker: ts.TypeChecker, type: ts.Type, name: string): boolean {
+  const member = checker.getPropertyOfType(type, name);
+
+  return member !== undefined && (member.flags & ts.SymbolFlags.Optional) === 0;
+}
+
+const interfaceIndexCache = new WeakMap<ts.Program, Map<string, ts.Type[]>>();
+
+/**
+ * Maps each required member name to the production interfaces declaring it,
+ * built once per program. Test files are left out, so an interface written
+ * for a test cannot exempt production code.
+ */
+function interfacesByMember(program: ts.Program): Map<string, ts.Type[]> {
+  const known = interfaceIndexCache.get(program);
+  if (known !== undefined) {
+    return known;
+  }
+
+  const checker = program.getTypeChecker();
+  const symbols = new Set<ts.Symbol>();
+  for (const file of projectSourceFiles(program).filter((source) => !isTestFile(source.fileName))) {
+    walk(file, (node) => {
+      const symbol = ts.isInterfaceDeclaration(node)
+        ? checker.getSymbolAtLocation(node.name)
+        : undefined;
+      if (symbol !== undefined) {
+        symbols.add(symbol);
+      }
+    });
+  }
+
+  const index = new Map<string, ts.Type[]>();
+  for (const symbol of symbols) {
+    indexInterface(checker, index, checker.getDeclaredTypeOfSymbol(symbol));
+  }
+
+  interfaceIndexCache.set(program, index);
+
+  return index;
+}
+
+function indexInterface(
+  checker: ts.TypeChecker,
+  index: Map<string, ts.Type[]>,
+  type: ts.Type,
+): void {
+  const required = checker
+    .getPropertiesOfType(type)
+    .filter((member) => (member.flags & ts.SymbolFlags.Optional) === 0);
+  for (const member of required) {
+    index.set(member.name, [...(index.get(member.name) ?? []), type]);
+  }
+}
+
+/**
+ * The interfaces a class satisfies: each one its implements clause names,
+ * and each production interface requiring one of the given member names that
+ * its instance type is assignable to, which covers a class matching by shape
+ * alone. Only interfaces that could require one of those members are tried,
+ * since assignability is the costly check. A library interface counts only
+ * when the class names it.
+ */
+export function satisfiedInterfaces(
+  program: ts.Program,
+  node: ts.ClassLikeDeclaration,
+  memberNames: readonly string[],
+): ts.Type[] {
+  const checker = program.getTypeChecker();
+  const symbol = checker.getTypeAtLocation(node).getSymbol();
+  if (symbol === undefined) {
+    return [];
+  }
+
+  const instance = checker.getDeclaredTypeOfSymbol(symbol);
+  const named = (node.heritageClauses ?? [])
+    .filter((clause) => clause.token === ts.SyntaxKind.ImplementsKeyword)
+    .flatMap((clause) => clause.types.map((type) => checker.getTypeAtLocation(type)));
+  const index = interfacesByMember(program);
+  const candidates = new Set(memberNames.flatMap((name) => index.get(name) ?? []));
+  const shaped = [...candidates].filter(
+    (iface) => !named.includes(iface) && checker.isTypeAssignableTo(instance, iface),
+  );
+
+  return [...named, ...shaped];
+}

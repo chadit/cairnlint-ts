@@ -4,7 +4,8 @@ import {
   type TSESLint,
   type TSESTree,
 } from "@typescript-eslint/utils";
-import { isTestFile } from "../program.ts";
+import ts from "typescript";
+import { declaresRequired, isTestFile, satisfiedInterfaces } from "../program.ts";
 import { memberName } from "./member-name.ts";
 
 type MessageId = "method" | "wrapper";
@@ -16,16 +17,24 @@ type FunctionValue = TSESTree.FunctionExpression | TSESTree.ArrowFunctionExpress
 interface Forward {
   name: string;
   target: string;
+  receiver: TSESTree.Expression;
   reportAt: TSESTree.Node;
+}
+
+/** A type the class must match, and which of its members that type requires. */
+interface Contract {
+  type: ts.Type;
+  requires: (name: string) => boolean;
 }
 
 type Context = Readonly<TSESLint.RuleContext<MessageId, []>>;
 
 /**
  * Flags methods that only forward their arguments to another object, and
- * classes whose every method does so (Fowler's Middle Man). It is agent-only
- * because forwarding is sometimes the point, as in a boundary adapter or a
- * facade narrowing a wide type, and only an LLM can weigh the reason.
+ * classes whose every method does so (Fowler's Middle Man). A method an
+ * interface or abstract base requires is an adapter, not a forward, unless the
+ * object it forwards to meets that contract too. It is agent-only because only
+ * an LLM can weigh why the rest forward.
  */
 export const agentPassthrough = ESLintUtils.RuleCreator.withoutDocs<[], MessageId>({
   meta: {
@@ -58,7 +67,16 @@ export const agentPassthrough = ESLintUtils.RuleCreator.withoutDocs<[], MessageI
 // methods from producing eight findings that all say the same thing.
 function checkClass(context: Context, node: ClassNode): void {
   const methods = node.body.body.filter(isCountedMember);
-  const forwards = methods.flatMap((member) => forwardOf(context, member));
+  const candidates = methods.flatMap((member) => forwardOf(context, member));
+  if (candidates.length === 0) {
+    return;
+  }
+
+  // Contracts cost an assignability check each, so they are built only for
+  // a class that has forwards, and only for the forwards' names.
+  const names = candidates.map((forward) => forward.name);
+  const contracts = classContracts(context, node, names);
+  const forwards = candidates.filter((forward) => !adaptsContract(context, contracts, forward));
   if (forwards.length === 0) {
     return;
   }
@@ -131,9 +149,58 @@ function forwardOf(context: Context, member: CountedMember): Forward[] {
     {
       name: memberName(context.sourceCode, member),
       target: context.sourceCode.getText(call.callee),
+      receiver: call.callee.object,
       reportAt: member.key,
     },
   ];
+}
+
+function classContracts(
+  context: Context,
+  node: ClassNode,
+  memberNames: readonly string[],
+): Contract[] {
+  const services = ESLintUtils.getParserServices(context);
+  const checker = services.program.getTypeChecker();
+  const classNode = services.esTreeNodeToTSNodeMap.get(node);
+  const interfaces = satisfiedInterfaces(services.program, classNode, memberNames).map((type) => ({
+    type,
+    requires: (name: string) => declaresRequired(checker, type, name),
+  }));
+  const bases = (classNode.heritageClauses ?? [])
+    .filter((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
+    .flatMap((clause) => clause.types.map((type) => checker.getTypeAtLocation(type)))
+    .map((type) => ({
+      type,
+      requires: (name: string) => isAbstractMember(checker.getPropertyOfType(type, name)),
+    }));
+
+  return [...interfaces, ...bases];
+}
+
+function isAbstractMember(member: ts.Symbol | undefined): boolean {
+  return (member?.declarations ?? []).some(
+    (declaration) => (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Abstract) !== 0,
+  );
+}
+
+// A target that meets every contract requiring the method could stand in
+// for the class, so only then is the method still a removable forward.
+function adaptsContract(
+  context: Context,
+  contracts: readonly Contract[],
+  forward: Forward,
+): boolean {
+  const requiring = contracts.filter((contract) => contract.requires(forward.name));
+  if (requiring.length === 0) {
+    return false;
+  }
+
+  const services = ESLintUtils.getParserServices(context);
+  const checker = services.program.getTypeChecker();
+  const target = services.getTypeAtLocation(forward.receiver);
+
+  return !requiring.every((contract) => checker.isTypeAssignableTo(target, contract.type));
 }
 
 function hasDecorators(member: CountedMember, fn: FunctionValue): boolean {

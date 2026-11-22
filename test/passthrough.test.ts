@@ -1,8 +1,11 @@
 import { agentPassthrough } from "../src/rules/passthrough.ts";
-import { typedRuleTester } from "./rule-tester.ts";
+import { fixtureSource, typedRuleTester } from "./rule-tester.ts";
 
 const store =
   "interface Store { load(id: string): string; save(id: string, body: string): void }\n";
+
+const broker =
+  "interface Broker {\n  close(): void;\n}\nclass Inner {\n  stop(): void {\n    console.log('stop');\n  }\n}\n";
 
 typedRuleTester().run("agentpassthrough", agentPassthrough, {
   valid: [
@@ -52,6 +55,26 @@ typedRuleTester().run("agentpassthrough", agentPassthrough, {
     {
       name: "a static function-valued field is not an instance method",
       code: `${store}class Registry {\n  static store: Store;\n  static load = (id: string): string => Registry.store.load(id);\n}`,
+    },
+    {
+      name: "a method an implemented interface declares is not a forward",
+      code: `${broker}export class Conn implements Broker {\n  constructor(private readonly inner: Inner, private readonly name: string) {}\n  close(): void {\n    this.inner.stop();\n  }\n  label(): string {\n    return this.name + "!";\n  }\n}`,
+    },
+    {
+      name: "a method a project interface declares is not a forward when the class matches it by shape",
+      code: `${broker}export class Conn {\n  constructor(private readonly inner: Inner, private readonly name: string) {}\n  close(): void {\n    this.inner.stop();\n  }\n  label(): string {\n    return this.name + "!";\n  }\n}\nexport function shutdown(b: Broker): void {\n  b.close();\n}`,
+    },
+    {
+      name: "interface-required methods do not make a one-field class a wrapper",
+      code: "interface Broker {\n  close(): void;\n  flush(): void;\n}\nclass Inner {\n  stop(): void {\n    console.log('stop');\n  }\n  drain(): void {\n    console.log('drain');\n  }\n}\nexport class Conn implements Broker {\n  constructor(private readonly inner: Inner) {}\n  close(): void {\n    this.inner.stop();\n  }\n  flush(): void {\n    this.inner.drain();\n  }\n}\nexport class ShapeConn {\n  constructor(private readonly inner: Inner) {}\n  close(): void {\n    this.inner.stop();\n  }\n  flush(): void {\n    this.inner.drain();\n  }\n}",
+    },
+    {
+      name: "an interface declared in another project file clears a named and a shape-only implementer",
+      ...fixtureSource("src/broker-conn.ts"),
+    },
+    {
+      name: "a method that implements an abstract member is not a forward",
+      code: "abstract class Job {\n  abstract run(task: string): void;\n}\nclass Runner {\n  exec(task: string): void {\n    console.log(task.toUpperCase());\n  }\n}\nexport class Retry extends Job {\n  constructor(private readonly runner: Runner, private readonly limit: number) {\n    super();\n  }\n  run(task: string): void {\n    this.runner.exec(task);\n  }\n  max(): number {\n    return this.limit + 1;\n  }\n}",
     },
   ],
   invalid: [
@@ -135,6 +158,51 @@ typedRuleTester().run("agentpassthrough", agentPassthrough, {
           data: { className: "Typed", name: "load", target: "this.inner.load" },
         },
       ],
+    },
+    {
+      name: "a forwarder stays a forward when its target satisfies the same interface",
+      code: "interface Broker {\n  close(): void;\n}\nclass Inner implements Broker {\n  close(): void {\n    console.log('stop');\n  }\n}\nexport class Conn implements Broker {\n  constructor(private readonly inner: Inner) {}\n  close(): void {\n    this.inner.close();\n  }\n}",
+      errors: [{ messageId: "wrapper", data: { className: "Conn", count: "1" } }],
+    },
+    {
+      name: "a forwarder in a class that satisfies no interface is still reported",
+      code: "class Inner {\n  stop(): void {\n    console.log('stop');\n  }\n}\nexport class Conn {\n  constructor(private readonly inner: Inner, private readonly name: string) {}\n  close(): void {\n    this.inner.stop();\n  }\n  label(): string {\n    return this.name + '!';\n  }\n}",
+      errors: [
+        {
+          messageId: "method",
+          data: { className: "Conn", name: "close", target: "this.inner.stop" },
+        },
+      ],
+    },
+    {
+      name: "a forwarder whose name no satisfied interface declares is still reported",
+      code: `${broker}export class Conn implements Broker {\n  constructor(private readonly inner: Inner, private readonly name: string) {}\n  close(): void {\n    this.inner.stop();\n  }\n  halt(): void {\n    this.inner.stop();\n  }\n  label(): string {\n    return this.name + "!";\n  }\n}`,
+      errors: [
+        {
+          messageId: "method",
+          data: { className: "Conn", name: "halt", target: "this.inner.stop" },
+        },
+      ],
+    },
+    {
+      name: "an interface declared only in a test file does not exempt production code",
+      ...fixtureSource("src/closer.ts"),
+      errors: [
+        {
+          messageId: "method",
+          data: { className: "Closer", name: "shut", target: "this.inner.stop" },
+        },
+      ],
+    },
+    {
+      name: "an interface that declares the method only as optional does not require it",
+      code: "interface Hooks {\n  close?(): void;\n}\nclass Inner {\n  stop(): void {\n    console.log('stop');\n  }\n}\nexport class Conn {\n  constructor(private readonly inner: Inner) {}\n  close(): void {\n    this.inner.stop();\n  }\n}\nexport const hooks: Hooks = {};",
+      errors: [{ messageId: "wrapper", data: { className: "Conn", count: "1" } }],
+    },
+    {
+      name: "an implemented interface's optional member does not require the method",
+      code: "interface Hooks {\n  close?(): void;\n}\nclass Inner {\n  stop(): void {\n    console.log('stop');\n  }\n}\nexport class Conn implements Hooks {\n  constructor(private readonly inner: Inner) {}\n  close(): void {\n    this.inner.stop();\n  }\n}",
+      errors: [{ messageId: "wrapper", data: { className: "Conn", count: "1" } }],
     },
   ],
 });
