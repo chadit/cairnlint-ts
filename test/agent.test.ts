@@ -15,10 +15,24 @@ import {
   findingsFiles,
   findingsPath,
   runCli,
+  type Run,
   srcFindings,
   tempDir,
   writtenFindings,
 } from "./cli-harness.ts";
+
+/**
+ * Checks that a run whose findings file could not be taken printed exactly
+ * one warning naming the reason, then the src findings, and exited 3.
+ */
+function assertPrintedInstead(run: Run, reason: RegExp): void {
+  assert.equal(run.status, 3, run.stderr);
+  assert.equal(run.stdout, "");
+  const [warning = "", ...printed] = run.stderr.trimEnd().split("\n");
+  assert.match(warning, /^W: cannot write the agent findings file, printing findings instead: /);
+  assert.match(warning, reason);
+  assert.deepEqual(printed, srcFindings);
+}
 
 // The findings file is named for the CLI's PID, so these plant files from a
 // shell that then execs the CLI and keeps its PID, `$$` in the shell lines.
@@ -48,6 +62,27 @@ ln -s "$TMPDIR/target.txt" "$TMPDIR/cairnlint-agent-$$.txt"`,
     }
     assert.equal(readFileSync(join(run.tempDir, "target.txt"), "utf8"), "untouched\n");
   });
+
+  // With no reader the open itself fails; with a reader held open across the
+  // exec on descriptor 3 the open succeeds and the regular-file check refuses it.
+  for (const fifoCase of [
+    { name: "a FIFO", reader: "", reason: /ENXIO/ },
+    {
+      name: "a FIFO that already has a reader",
+      reader: `\nexec 3<>"$TMPDIR/cairnlint-agent-$$.txt"`,
+      reason: /is not a regular file/,
+    },
+  ]) {
+    it(`refuses ${fifoCase.name} planted at the findings path without blocking and prints the findings`, () => {
+      const run = runCli(["--agent", "src"], {
+        before: `mkfifo "$TMPDIR/cairnlint-agent-$$.txt"${fifoCase.reader}`,
+      });
+
+      assertPrintedInstead(run, fifoCase.reason);
+      const [fifo = ""] = findingsFiles(run.tempDir);
+      assert.ok(lstatSync(join(run.tempDir, fifo)).isFIFO(), `${fifo} is no longer a FIFO`);
+    });
+  }
 });
 
 // An hour either side of the tool's 24-hour limit pins the limit itself.
@@ -148,10 +183,6 @@ describe("sweep of old agent files", () => {
     const missing = join(tempDir("cairnlint-ts-gone-"), "missing");
     const run = runCli(["--agent", "src"], { env: { TMPDIR: missing } });
 
-    assert.equal(run.status, 3, run.stderr);
-    assert.equal(run.stdout, "");
-    const [warning, ...printed] = run.stderr.trimEnd().split("\n");
-    assert.match(warning ?? "", /^W: cannot write the agent findings file, .*ENOENT/);
-    assert.deepEqual(printed, srcFindings);
+    assertPrintedInstead(run, /ENOENT/);
   });
 });

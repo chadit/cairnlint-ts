@@ -108,7 +108,14 @@ function lintConfig(cwd: string): TSESLint.FlatConfig.ConfigArray {
       // monorepo find the tsconfig.json at the repository root, as tsc does.
       languageOptions: {
         parser,
-        parserOptions: { projectService: true, tsconfigRootDir: parse(cwd).root },
+        parserOptions: {
+          projectService: true,
+          tsconfigRootDir: parse(cwd).root,
+          // CI=true would switch on the parser's single-run mode, which builds
+          // its own Program per tsconfig.json and fails on configs the project
+          // service lints, so a CI machine would get different results.
+          disallowAutomaticSingleRunInference: true,
+        },
       },
       plugins: { cairnlint: plugin },
       // The project's disable comments name rules this tool does not run,

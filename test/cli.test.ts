@@ -87,57 +87,65 @@ describe("cairnlint-ts CLI", () => {
     assert.deepEqual(findingsIn(run), [badconfigFinding, ...srcFindings]);
   });
 
-  it("fails the run for a syntax error in a config the tsconfig.json extends, naming that file", () => {
-    const badbase = join(testdata, "badbase");
-    const run = runCli(["--agent", "."], { cwd: badbase });
+  // CI=true switches typescript-eslint into its single-run mode unless the
+  // tool opts out, and that mode fails on these configs, so each case also
+  // runs with CI=true and must give the same result.
+  for (const ci of [
+    { suffix: "", env: {} },
+    { suffix: " with CI=true", env: { CI: "true" } },
+  ]) {
+    it(`fails the run for a syntax error in a config the tsconfig.json extends, naming that file${ci.suffix}`, () => {
+      const badbase = join(testdata, "badbase");
+      const run = runCli(["--agent", "."], { cwd: badbase, env: ci.env });
 
-    assert.equal(run.status, 1);
-    assert.deepEqual(findingsIn(run), [
-      `${badbase}/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
-    ]);
-    assert.equal(
-      run.stderr,
-      `E: ${badbase}/base.json:4:1: '}' expected.\n${onlySummaryLine(run.stderr)}`,
-    );
-  });
+      assert.equal(run.status, 1);
+      assert.deepEqual(findingsIn(run), [
+        `${badbase}/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
+      ]);
+      assert.equal(
+        run.stderr,
+        `E: ${badbase}/base.json:4:1: '}' expected.\n${onlySummaryLine(run.stderr)}`,
+      );
+    });
 
-  // pkg/tsconfig.json includes nothing, but the root config that includes pkg
-  // lints its files, so no file is skipped and nothing went wrong.
-  it("passes a run whose nearest tsconfig.json includes nothing when an outer one lints the file", () => {
-    const nestedempty = join(testdata, "nestedempty");
-    const run = runCli(["--agent", "."], { cwd: nestedempty });
+    // pkg/tsconfig.json includes nothing, but the root config that includes pkg
+    // lints its files, so no file is skipped and nothing went wrong.
+    it(`passes a run whose nearest tsconfig.json includes nothing when an outer one lints the file${ci.suffix}`, () => {
+      const nestedempty = join(testdata, "nestedempty");
+      const run = runCli(["--agent", "."], { cwd: nestedempty, env: ci.env });
 
-    assert.deepEqual(writtenFindings(run), [
-      `${nestedempty}/pkg/src/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
-    ]);
-    assert.equal(run.stderr, onlySummaryLine(run.stderr));
-  });
+      assert.deepEqual(writtenFindings(run), [
+        `${nestedempty}/pkg/src/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
+      ]);
+      assert.equal(run.stderr, onlySummaryLine(run.stderr));
+    });
 
-  // The tool bundles its own TypeScript, so an option a newer release added is
-  // the project's business, not a reason to fail the lint.
-  it("lints a tsconfig.json with a compiler option this TypeScript does not know as before", () => {
-    const newoption = join(testdata, "newoption");
-    const run = runCli(["--agent", "."], { cwd: newoption });
+    // The tool bundles its own TypeScript, so an option a newer release added is
+    // the project's business, not a reason to fail the lint.
+    it(`lints a tsconfig.json with a compiler option this TypeScript does not know as before${ci.suffix}`, () => {
+      const newoption = join(testdata, "newoption");
+      const run = runCli(["--agent", "."], { cwd: newoption, env: ci.env });
 
-    assert.deepEqual(writtenFindings(run), [
-      `${newoption}/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
-    ]);
-    assert.equal(run.stderr, onlySummaryLine(run.stderr));
-  });
+      assert.deepEqual(writtenFindings(run), [
+        `${newoption}/index.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim`,
+      ]);
+      assert.equal(run.stderr, onlySummaryLine(run.stderr));
+    });
 
-  // TypeScript reads an include entry whose last path component holds a dot
-  // as a file name, so "." in a directory named dotted.dir matches nothing.
-  it("fails the run with tsc's error for a tsconfig.json whose include matches nothing", () => {
-    const dotted = join(testdata, "dotted.dir");
-    const run = runCli(["--agent", "."], { cwd: dotted });
+    // TypeScript reads an include entry whose last path component holds a dot
+    // as a file name, so "." in a directory named dotted.dir matches nothing.
+    it(`fails the run with tsc's error for a tsconfig.json whose include matches nothing${ci.suffix}`, () => {
+      const dotted = join(testdata, "dotted.dir");
+      const run = runCli(["--agent", "."], { cwd: dotted, env: ci.env });
 
-    assert.equal(run.status, 1);
-    assert.equal(
-      run.stderr,
-      `W: ${dotted}/index.ts: no tsconfig.json includes this file, skipped\nE: ${dotted}/tsconfig.json: No inputs were found in config file '${dotted}/tsconfig.json'. Specified 'include' paths were '["."]' and 'exclude' paths were '[]'.\n`,
-    );
-    assert.deepEqual(findingsFiles(run.tempDir), []);
-  });
+      assert.equal(run.status, 1);
+      assert.equal(
+        run.stderr,
+        `W: ${dotted}/index.ts: no tsconfig.json includes this file, skipped\nE: ${dotted}/tsconfig.json: No inputs were found in config file '${dotted}/tsconfig.json'. Specified 'include' paths were '["."]' and 'exclude' paths were '[]'.\n`,
+      );
+      assert.deepEqual(findingsFiles(run.tempDir), []);
+    });
+  }
 
   it("lints an absolute path outside the working directory", () => {
     const run = runCli(["--agent", join(project, "src")], { cwd: tmpdir() });

@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   fchmodSync,
+  fstatSync,
   lstatSync,
   openSync,
   readdirSync,
@@ -48,10 +49,20 @@ export function detectAgentCaller(env: NodeJS.ProcessEnv): boolean {
 export function writeAgentFindings(lines: readonly string[]): string {
   const path = join(tmpdir(), `cairnlint-agent-${process.pid}.txt`);
   // The path is predictable, so O_NOFOLLOW refuses a symlink planted there,
-  // and fchmod resets a leftover file's mode, which open's mode leaves alone.
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
+  // O_NONBLOCK keeps a planted FIFO from hanging the open, and only a regular
+  // file is written. fchmod resets a leftover file's mode, which open leaves alone.
+  const flags =
+    constants.O_WRONLY |
+    constants.O_CREAT |
+    constants.O_TRUNC |
+    constants.O_NOFOLLOW |
+    constants.O_NONBLOCK;
   const fd = openSync(path, flags, 0o600);
   try {
+    if (!fstatSync(fd).isFile()) {
+      throw new Error(`${path} is not a regular file`);
+    }
+
     fchmodSync(fd, 0o600);
     writeFileSync(fd, lines.map((line) => `${line}\n`).join(""));
   } finally {

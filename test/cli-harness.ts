@@ -91,6 +91,9 @@ export function tempDir(prefix: string): string {
   return mkdtempSync(join(fromSetup(tempRootVar), prefix));
 }
 
+// The slowest run takes a few seconds, so a minute only ever catches a hang.
+const runTimeoutMs = 60_000;
+
 /**
  * Runs the built CLI with a private temp directory and none of the variables
  * that switch agent mode on, since the test itself may run under an AI
@@ -114,6 +117,9 @@ export function runCli(args: readonly string[], options: RunOptions = {}): Run {
     cwd: options.cwd ?? project,
     env,
     encoding: "utf8",
+    // A run that hangs, such as one blocked opening a FIFO, fails its test
+    // with a null status instead of stalling the suite.
+    timeout: runTimeoutMs,
   });
 
   return {
