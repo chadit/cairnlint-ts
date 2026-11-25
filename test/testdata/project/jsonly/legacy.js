@@ -1,1 +1,2 @@
-export const legacy = 1;
+/** Loads the legacy config. */
+export function loadLegacy() {}

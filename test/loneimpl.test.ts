@@ -1,12 +1,12 @@
 import { agentLoneImpl } from "../src/rules/loneimpl.ts";
-import { fixtureSource, typedRuleTester } from "./rule-tester.ts";
+import { fixtureSource, runRuleTests } from "./rule-tester.ts";
 
 const storeImpl = (name: string): string =>
   `class ${name} implements Store {\n  load(id: string): string {\n    return id + "${name}";\n  }\n}\n`;
 
 const store = "interface Store {\n  load(id: string): string;\n}\n";
 
-typedRuleTester().run("agentloneimpl", agentLoneImpl, {
+runRuleTests("agentloneimpl", agentLoneImpl, {
   valid: [
     {
       name: "two implementing classes",
@@ -55,11 +55,8 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       code: store + storeImpl("FileStore"),
       errors: [
         {
-          messageId: "loneImpl",
-          data: {
-            message:
-              "[agent] interface Store has exactly one implementing class in this program (FileStore); using FileStore directly removes the interface and the indirection at its call sites",
-          },
+          message:
+            "[agent] interface Store has exactly one implementing class in this program (FileStore); using FileStore directly removes the interface and the indirection at its call sites",
           line: 1,
           column: 11,
         },
@@ -70,11 +67,10 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       code: "abstract class Job {\n  abstract run(): void;\n}\nclass Backup extends Job {\n  run(): void {\n    console.log('backup');\n  }\n}",
       errors: [
         {
-          messageId: "loneImpl",
-          data: {
-            message:
-              "[agent] abstract class Job has exactly one concrete subclass in this program (Backup); folding it into Backup removes the base class and the indirection at its call sites",
-          },
+          message:
+            "[agent] abstract class Job has exactly one concrete subclass in this program (Backup); folding it into Backup removes the base class and the indirection at its call sites",
+          line: 1,
+          column: 16,
         },
       ],
     },
@@ -82,8 +78,18 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       name: "a class implementing a sub-interface counts for the base interface too",
       code: `${store}interface CachedStore extends Store {\n  evict(): void;\n}\nclass Lru implements CachedStore {\n  load(id: string): string { return id; }\n  evict(): void { console.log('evict'); }\n}`,
       errors: [
-        { messageId: "loneImpl", line: 1 },
-        { messageId: "loneImpl", line: 4 },
+        {
+          message:
+            "[agent] interface Store has exactly one implementing class in this program (Lru); using Lru directly removes the interface and the indirection at its call sites",
+          line: 1,
+          column: 11,
+        },
+        {
+          message:
+            "[agent] interface CachedStore has exactly one implementing class in this program (Lru); using Lru directly removes the interface and the indirection at its call sites",
+          line: 4,
+          column: 11,
+        },
       ],
     },
     {
@@ -91,11 +97,10 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       ...fixtureSource("src/shape.ts"),
       errors: [
         {
-          messageId: "loneImpl",
-          data: {
-            message:
-              "[agent] interface Shape has exactly one implementing class in this program (Square); using Square directly removes the interface and the indirection at its call sites",
-          },
+          message:
+            "[agent] interface Shape has exactly one implementing class in this program (Square); using Square directly removes the interface and the indirection at its call sites",
+          line: 1,
+          column: 18,
         },
       ],
     },
@@ -104,11 +109,10 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       code: `${store}abstract class BaseStore implements Store {\n  abstract load(id: string): string;\n}\n${storeImpl("FileStore")}`,
       errors: [
         {
-          messageId: "loneImpl",
-          data: {
-            message:
-              "[agent] interface Store has exactly one implementing class in this program (FileStore); using FileStore directly removes the interface and the indirection at its call sites",
-          },
+          message:
+            "[agent] interface Store has exactly one implementing class in this program (FileStore); using FileStore directly removes the interface and the indirection at its call sites",
+          line: 1,
+          column: 11,
         },
       ],
     },
@@ -117,11 +121,10 @@ typedRuleTester().run("agentloneimpl", agentLoneImpl, {
       code: `${store}export const Impl = class implements Store {\n  load(id: string): string {\n    return id;\n  }\n};`,
       errors: [
         {
-          messageId: "loneImpl",
-          data: {
-            message:
-              "[agent] interface Store has exactly one implementing class in this program (Impl); using Impl directly removes the interface and the indirection at its call sites",
-          },
+          message:
+            "[agent] interface Store has exactly one implementing class in this program (Impl); using Impl directly removes the interface and the indirection at its call sites",
+          line: 1,
+          column: 11,
         },
       ],
     },

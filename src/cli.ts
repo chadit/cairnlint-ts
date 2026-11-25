@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import parser from "@typescript-eslint/parser";
 import { existsSync } from "node:fs";
-import { parse, resolve } from "node:path";
+import { dirname, parse, resolve } from "node:path";
 import { TSESLint } from "@typescript-eslint/utils";
-import { detectAgentCaller, writeAgentFindings } from "./agent.ts";
+import ts from "typescript";
+import { detectAgentCaller, sweepOldAgentFiles, writeAgentFindings } from "./agent.ts";
 import { commonAncestor } from "./program.ts";
 import { agentLoneImpl } from "./rules/loneimpl.ts";
 import { agentLoneParam } from "./rules/loneparam.ts";
@@ -62,8 +63,9 @@ Agent-mode findings go to a temp file, and one stderr line names it:
 Suppress a finding with an ESLint comment naming the rule:
   // eslint-disable-next-line cairnlint/agentstubbody -- reason
 
-Rules: cairnlint/agentstubbody, cairnlint/agentloneimpl,
-cairnlint/agentpassthrough, cairnlint/agentloneparam.
+Rules: ${Object.keys(plugin.rules)
+  .map((name) => `cairnlint/${name}`)
+  .join(", ")}.
 `;
 
 interface Invocation {
@@ -98,7 +100,7 @@ function parseArgs(args: readonly string[]): Invocation {
 function lintConfig(cwd: string): TSESLint.FlatConfig.ConfigArray {
   return [
     // ESLint lints JavaScript files by default; this tool has nothing to say about them.
-    { ignores: ["**/*.d.ts", "**/*.{js,cjs,mjs,jsx}"] },
+    { ignores: ["**/*.d.{ts,mts,cts}", "**/*.{js,cjs,mjs,jsx}"] },
     {
       files: ["**/*.{ts,tsx,mts,cts}"],
       // The project service looks for a tsconfig.json no higher than
@@ -232,15 +234,36 @@ async function main(args: readonly string[]): Promise<number> {
     return 0;
   }
 
+  // Only agent mode writes agent files, so only agent mode clears old ones,
+  // and it does so before linting, whether or not this run finds anything.
+  sweepOldAgentFiles();
+
+  // A missing path fails the run but does not hide the findings in the rest,
+  // the way a syntax error in one file does not.
   const paths = invocation.paths.map((path) => resolve(path));
-  const missing = paths.filter((path) => !existsSync(path));
-  if (missing.length > 0) {
-    for (const path of missing) {
-      log.error(`${path}: no such file or directory`);
-    }
+  const present = paths.filter((path) => existsSync(path));
+  const missing = paths
+    .filter((path) => !present.includes(path))
+    .map((path) => `${path}: no such file or directory`);
+  const { findings, failures, skipped } =
+    present.length > 0 ? await lintPaths(present) : { findings: [], failures: [], skipped: [] };
+  for (const file of skipped) {
+    log.warn(`${file}: no tsconfig.json includes this file, skipped`);
+  }
+
+  for (const failure of [...missing, ...failures]) {
+    log.error(failure);
+  }
+
+  const printed = findings.length > 0 && deliverFindings(findings);
+  if (missing.length > 0 || failures.length > 0) {
     return exitFailure;
   }
 
+  return printed ? exitFindings : 0;
+}
+
+async function lintPaths(paths: readonly string[]): Promise<Sorted> {
   // ESLint refuses files outside its cwd, so the lint runs from the deepest
   // directory that holds every path. One root keeps one TypeScript project
   // service, so paths in the same project share one program.
@@ -250,27 +273,93 @@ async function main(args: readonly string[]): Promise<number> {
     overrideConfigFile: true,
     overrideConfig: lintConfig(root),
     // A path holding no TypeScript, such as a JavaScript-only directory or a
-    // .d.ts file, has nothing to report rather than being an error.
+    // declaration file, has nothing to report rather than being an error.
     errorOnUnmatchedPattern: false,
     warnIgnored: false,
     // A project's inline `/* eslint no-console: "error" */` would otherwise switch on a core rule here.
     ruleFilter: ({ ruleId }) => isOwnRule(ruleId),
   });
-  const { findings, failures, skipped } = sortMessages(await eslint.lintFiles(paths));
-  for (const file of skipped) {
-    log.warn(`${file}: no tsconfig.json includes this file, skipped`);
+  const results = await eslint.lintFiles([...paths]);
+  const sorted = sortMessages(results);
+
+  return {
+    ...sorted,
+    failures: [
+      ...configProblems(
+        results.map((result) => result.filePath),
+        sorted.skipped,
+      ),
+      ...sorted.failures,
+    ],
+  };
+}
+
+/**
+ * The two config problems that change what gets linted, as tsc reports them.
+ * The project service lints on past a syntax error in a config or in one it
+ * extends, and skips every file of one whose include matches nothing, such as
+ * `"."` in a directory whose name holds a dot. An include that matches nothing
+ * counts only when it left a file skipped, since an outer config may still
+ * lint that file. Other diagnostics, such as an option a newer TypeScript
+ * added, stay the project's business, since this tool bundles its own
+ * TypeScript.
+ */
+function configProblems(files: readonly string[], skipped: readonly string[]): string[] {
+  const skippedConfigs = nearestConfigs(skipped);
+
+  return [...nearestConfigs(files)].flatMap((config) =>
+    configDiagnostics(config, skippedConfigs.has(config)).map((diagnostic) =>
+      formatDiagnostic(config, diagnostic),
+    ),
+  );
+}
+
+function nearestConfigs(files: readonly string[]): Set<string> {
+  return new Set(
+    files.flatMap((file) => ts.findConfigFile(dirname(file), ts.sys.fileExists) ?? []),
+  );
+}
+
+// TS18003, "No inputs were found in config file".
+const noInputsCode = 18003;
+
+// TypeScript numbers its parser diagnostics from 1000 to 1999, so in a JSON
+// config these are the syntax errors, and option errors fall outside them.
+function isSyntaxError(diagnostic: ts.Diagnostic): boolean {
+  return diagnostic.code >= 1000 && diagnostic.code < 2000;
+}
+
+function configDiagnostics(config: string, leftFilesSkipped: boolean): ts.Diagnostic[] {
+  const read = ts.readConfigFile(config, ts.sys.readFile);
+  if (read.error !== undefined) {
+    return [read.error];
   }
 
-  for (const failure of failures) {
-    log.error(failure);
+  // An extended config's syntax errors land here, unlike the leaf's own.
+  const parsed = ts.parseJsonConfigFileContent(
+    read.config,
+    ts.sys,
+    dirname(config),
+    undefined,
+    config,
+  );
+
+  return parsed.errors.filter(
+    (diagnostic) =>
+      isSyntaxError(diagnostic) || (leftFilesSkipped && diagnostic.code === noInputsCode),
+  );
+}
+
+// An extended config's error names its own file, not the tsconfig.json that extends it.
+function formatDiagnostic(config: string, diagnostic: ts.Diagnostic): string {
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
+  if (diagnostic.file === undefined || diagnostic.start === undefined) {
+    return `${config}: ${text}`;
   }
 
-  const printed = findings.length > 0 && deliverFindings(findings);
-  if (failures.length > 0) {
-    return exitFailure;
-  }
+  const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
 
-  return printed ? exitFindings : 0;
+  return `${diagnostic.file.fileName}:${line + 1}:${character + 1}: ${text}`;
 }
 
 try {

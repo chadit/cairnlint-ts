@@ -35,3 +35,7 @@ function pad(
 
 export const first = pad("a", 4);
 export const second = pad("b", 4);
+
+/** Stops the timer and records the elapsed time. */
+// eslint-disable-next-line cairnlint/agentstubbody -- the timer keeps no state yet
+export function stop(): void {}

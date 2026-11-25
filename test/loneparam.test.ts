@@ -1,10 +1,10 @@
 import { agentLoneParam } from "../src/rules/loneparam.ts";
-import { fixtureSource, typedRuleTester } from "./rule-tester.ts";
+import { fixtureSource, runRuleTests } from "./rule-tester.ts";
 
 const render =
   "function render(template: string, strict: boolean): string {\n  return strict ? template.trim() : template;\n}\n";
 
-typedRuleTester().run("agentloneparam", agentLoneParam, {
+runRuleTests("agentloneparam", agentLoneParam, {
   valid: [
     {
       name: "a single call site proves nothing about variation",
@@ -130,11 +130,8 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       code: `${render}export const page = render("a", true);\nexport const footer = render("b", true);`,
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter strict of render receives true at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter strict of render receives true at all 2 call sites in this program; the choice it encodes is never made",
           line: 1,
           column: 35,
         },
@@ -143,41 +140,60 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
     {
       name: "a const identifier and a literal with the same value",
       code: "const RETRIES = 3;\nfunction fetchAll(url: string, retries: number): string {\n  return url.repeat(retries);\n}\nexport const a = fetchAll('x', RETRIES);\nexport const b = fetchAll('y', 3);",
-      errors: [{ messageId: "loneParam", line: 2 }],
+      errors: [
+        {
+          message:
+            "[agent] parameter retries of fetchAll receives 3 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 2,
+          column: 32,
+        },
+      ],
     },
     {
       name: "an enum member",
       code: "enum Level { Low, High }\nfunction log(text: string, level: Level): string {\n  return text + level;\n}\nexport const a = log('x', Level.High);\nexport const b = log('y', Level.High);",
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter level of log receives Level.High at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter level of log receives Level.High at all 2 call sites in this program; the choice it encodes is never made",
+          line: 2,
+          column: 28,
         },
       ],
     },
     {
       name: "null at every call site of a method called through this",
       code: "class Report {\n  run(): string {\n    return this.line('a', null) + this.line('b', null);\n  }\n  private line(text: string, suffix: string | null): string {\n    return text + (suffix ?? '');\n  }\n}",
-      errors: [{ messageId: "loneParam", line: 5 }],
+      errors: [
+        {
+          message:
+            "[agent] parameter suffix of line receives null at all 2 call sites in this program; the choice it encodes is never made",
+          line: 5,
+          column: 30,
+        },
+      ],
     },
     {
       name: "an arrow function assigned to a const",
       code: "const greet = (name: string, polite: boolean): string => (polite ? `Dear ${name}` : name);\nexport const a = greet('x', false);\nexport const b = greet('y', false);",
-      errors: [{ messageId: "loneParam", line: 1 }],
+      errors: [
+        {
+          message:
+            "[agent] parameter polite of greet receives false at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 30,
+        },
+      ],
     },
     {
       name: "call sites spread across files",
       ...fixtureSource("src/format.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              '[agent] parameter currency of format receives "USD" at all 2 call sites in this program; the choice it encodes is never made',
-          },
+          message:
+            '[agent] parameter currency of format receives "USD" at all 2 call sites in this program; the choice it encodes is never made',
+          line: 1,
+          column: 40,
         },
       ],
     },
@@ -186,11 +202,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       code: "class Report {\n  run(): string {\n    return this.line('a', true) + this.line('b', true);\n  }\n  private line(this: Report, text: string, trim: boolean): string {\n    return trim ? text.trim() : text;\n  }\n}",
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter trim of line receives true at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter trim of line receives true at all 2 call sites in this program; the choice it encodes is never made",
+          line: 5,
+          column: 44,
         },
       ],
     },
@@ -199,11 +214,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("src/draw.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter filled of draw receives true at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter filled of draw receives true at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 45,
         },
       ],
     },
@@ -212,11 +226,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/entry/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -225,11 +238,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/built/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -238,18 +250,16 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/entry/src/session.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter level of log receives 2 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter level of log receives 2 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 10,
+          column: 29,
         },
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              '[agent] parameter prefix of #stamp receives "@" at all 2 call sites in this program; the choice it encodes is never made',
-          },
+          message:
+            '[agent] parameter prefix of #stamp receives "@" at all 2 call sites in this program; the choice it encodes is never made',
+          line: 14,
+          column: 24,
         },
       ],
     },
@@ -258,11 +268,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/entry/src/registry.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter strict of add receives true at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter strict of add receives true at all 2 call sites in this program; the choice it encodes is never made",
+          line: 2,
+          column: 20,
         },
       ],
     },
@@ -271,11 +280,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/built-ts5/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -284,11 +292,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("src/hue.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter warm of hue receives true at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter warm of hue receives true at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 44,
         },
       ],
     },
@@ -297,11 +304,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/built-ts6/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -310,11 +316,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/build-config/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -323,11 +328,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/build-config-beside-tsconfig/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -336,11 +340,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       ...fixtureSource("surface/build-config-beside-manifest/src/internal.ts"),
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
-          },
+          message:
+            "[agent] parameter max of clamp receives 10 at all 2 call sites in this program; the choice it encodes is never made",
+          line: 1,
+          column: 38,
         },
       ],
     },
@@ -349,11 +352,10 @@ typedRuleTester().run("agentloneparam", agentLoneParam, {
       code: "function join(sep: string, ...parts: string[]): string {\n  return parts.join(sep);\n}\nexport const a = join(',', 'x', 'y');\nexport const b = join(',', 'x', 'y');",
       errors: [
         {
-          messageId: "loneParam",
-          data: {
-            message:
-              '[agent] parameter sep of join receives "," at all 2 call sites in this program; the choice it encodes is never made',
-          },
+          message:
+            '[agent] parameter sep of join receives "," at all 2 call sites in this program; the choice it encodes is never made',
+          line: 1,
+          column: 15,
         },
       ],
     },

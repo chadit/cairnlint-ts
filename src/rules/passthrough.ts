@@ -47,7 +47,7 @@ export const agentPassthrough = ESLintUtils.RuleCreator.withoutDocs<[], MessageI
       method:
         "[agent] method {{className}}.{{name}} only forwards its arguments to {{target}} and adds no behavior of its own",
       wrapper:
-        "[agent] class {{className}} wraps one field and every one of its {{count}} methods forwards; callers can hold the wrapped value directly",
+        "[agent] class {{className}} wraps one field and {{forwarders}}; callers can hold the wrapped value directly",
     },
   },
   defaultOptions: [],
@@ -86,7 +86,13 @@ function checkClass(context: Context, node: ClassNode): void {
     context.report({
       node: node.id ?? node,
       messageId: "wrapper",
-      data: { className, count: String(methods.length) },
+      data: {
+        className,
+        forwarders:
+          methods.length === 1
+            ? "its only method forwards"
+            : `every one of its ${methods.length} methods forwards`,
+      },
     });
     return;
   }

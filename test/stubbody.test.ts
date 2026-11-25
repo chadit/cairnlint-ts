@@ -1,7 +1,7 @@
 import { agentStubBody } from "../src/rules/stubbody.ts";
-import { typedRuleTester } from "./rule-tester.ts";
+import { runRuleTests } from "./rule-tester.ts";
 
-typedRuleTester().run("agentstubbody", agentStubBody, {
+runRuleTests("agentstubbody", agentStubBody, {
   valid: [
     {
       name: "empty body without a doc is an intentional no-op",
@@ -94,30 +94,60 @@ typedRuleTester().run("agentstubbody", agentStubBody, {
     {
       name: "empty function body under a doc",
       code: "/** Saves the record to disk. */\nexport function save(): void {}",
-      errors: [{ messageId: "emptyBody", data: { kind: "function", name: "save" }, line: 2 }],
+      errors: [
+        {
+          message:
+            "[agent] function save has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 2,
+          column: 17,
+        },
+      ],
     },
     {
       name: "empty method body under a line comment",
       code: "class Repo {\n  // Flushes pending writes.\n  flush(): void {}\n}",
-      errors: [{ messageId: "emptyBody", data: { kind: "method", name: "flush" }, line: 3 }],
+      errors: [
+        {
+          message:
+            "[agent] method flush has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 3,
+          column: 3,
+        },
+      ],
     },
     {
       name: "empty arrow function assigned to a const",
       code: "/** Sends the event. */\nexport const send = (): void => {};",
-      errors: [{ messageId: "emptyBody", data: { kind: "function", name: "send" } }],
+      errors: [
+        {
+          message:
+            "[agent] function send has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 2,
+          column: 14,
+        },
+      ],
     },
     {
       name: "doc above a directive above the function still counts",
       code: "/** Sends the event. */\n// oxlint-disable-next-line no-empty-function\nexport function send(): void {}",
-      errors: [{ messageId: "emptyBody" }],
+      errors: [
+        {
+          message:
+            "[agent] function send has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 3,
+          column: 17,
+        },
+      ],
     },
     {
       name: "not implemented throw",
       code: "export function load(id: string): string {\n  throw new Error('not implemented');\n}",
       errors: [
         {
-          messageId: "stub",
-          data: { kind: "function", name: "load", text: '"not implemented"' },
+          message:
+            '[agent] function load is a stub ("not implemented"): wire up a real implementation before use',
+          line: 1,
+          column: 17,
         },
       ],
     },
@@ -126,8 +156,10 @@ typedRuleTester().run("agentstubbody", agentStubBody, {
       code: "class Repo {\n  load(): string {\n    throw new TypeError(`TODO: wire up storage`);\n  }\n}",
       errors: [
         {
-          messageId: "stub",
-          data: { kind: "method", name: "load", text: '"TODO: wire up storage"' },
+          message:
+            '[agent] method load is a stub ("TODO: wire up storage"): wire up a real implementation before use',
+          line: 2,
+          column: 3,
         },
       ],
     },
@@ -136,77 +168,168 @@ typedRuleTester().run("agentstubbody", agentStubBody, {
       code: "class NotImplementedError extends Error {}\nexport function load(): string {\n  throw new NotImplementedError();\n}",
       errors: [
         {
-          messageId: "stub",
-          data: { kind: "function", name: "load", text: '"NotImplementedError"' },
+          message:
+            '[agent] function load is a stub ("NotImplementedError"): wire up a real implementation before use',
+          line: 2,
+          column: 17,
         },
       ],
     },
     {
       name: "returned not implemented error",
       code: "export function validate(input: string): Error | undefined {\n  return new Error('unimplemented');\n}",
-      errors: [{ messageId: "stub" }],
+      errors: [
+        {
+          message:
+            '[agent] function validate is a stub ("unimplemented"): wire up a real implementation before use',
+          line: 1,
+          column: 17,
+        },
+      ],
     },
     {
       name: "abstract-looking base method that throws a stub",
       code: "abstract class Shape {\n  area(): number {\n    throw new Error('stub');\n  }\n}",
-      errors: [{ messageId: "stub", data: { kind: "method", name: "area", text: '"stub"' } }],
+      errors: [
+        {
+          message:
+            '[agent] method area is a stub ("stub"): wire up a real implementation before use',
+          line: 2,
+          column: 3,
+        },
+      ],
     },
     {
       name: "error result with a param but nothing done",
       code: "export function validate(input: string): Error | undefined {\n  return undefined;\n}",
-      errors: [{ messageId: "cannotFail", data: { kind: "function", name: "validate" } }],
+      errors: [
+        {
+          message:
+            "[agent] function validate returns without doing the work its signature implies: a one-line function that can fail but never acts is usually an unfinished stub",
+          line: 1,
+          column: 17,
+        },
+      ],
     },
     {
       name: "async error result under a doc",
       code: "/** Checks the schema. */\nexport async function check(): Promise<Error | null> {\n  return null;\n}",
-      errors: [{ messageId: "cannotFail" }],
+      errors: [
+        {
+          message:
+            "[agent] function check returns without doing the work its signature implies: a one-line function that can fail but never acts is usually an unfinished stub",
+          line: 2,
+          column: 23,
+        },
+      ],
     },
     {
       name: "canned literal under a doc",
       code: "/** Counts the open sessions. */\nexport function openSessions(): number {\n  return 0;\n}",
-      errors: [{ messageId: "canned", data: { kind: "function", name: "openSessions" } }],
+      errors: [
+        {
+          message:
+            "[agent] function openSessions returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 2,
+          column: 17,
+        },
+      ],
     },
     {
       name: "double assertion around null is the classic stub",
       code: "interface User { id: string }\n/** Loads the user. */\nexport function loadUser(): User {\n  return null as unknown as User;\n}",
-      errors: [{ messageId: "canned" }],
+      errors: [
+        {
+          message:
+            "[agent] function loadUser returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 3,
+          column: 17,
+        },
+      ],
     },
     {
       name: "arrow expression body returning an empty array",
       code: "/** Lists the active jobs. */\nexport const activeJobs = (): string[] => [];",
-      errors: [{ messageId: "canned", data: { kind: "function", name: "activeJobs" } }],
+      errors: [
+        {
+          message:
+            "[agent] function activeJobs returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 2,
+          column: 14,
+        },
+      ],
     },
     {
       name: "private method returning an empty object",
       code: "class Cache {\n  /** Builds the index. */\n  #index(): Record<string, number> {\n    return {};\n  }\n}",
-      errors: [{ messageId: "canned", data: { kind: "method", name: "#index" } }],
+      errors: [
+        {
+          message:
+            "[agent] method #index returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 3,
+          column: 3,
+        },
+      ],
     },
     {
       name: "anonymous default export",
       code: "/** Handles the request. */\nexport default function (): void {}",
-      errors: [{ messageId: "emptyBody", data: { kind: "function", name: "default" } }],
+      errors: [
+        {
+          message:
+            "[agent] function default has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 2,
+          column: 16,
+        },
+      ],
     },
     {
       name: "empty object-literal method under a doc",
       code: "export const repo = {\n  /** Saves the record. */\n  save(): void {},\n};",
-      errors: [{ messageId: "emptyBody", data: { kind: "method", name: "save" } }],
+      errors: [
+        {
+          message:
+            "[agent] method save has an empty body but its doc describes behavior: implement it or drop the claim",
+          line: 3,
+          column: 3,
+        },
+      ],
     },
     {
       name: "function-valued object-literal property under a doc",
       code: "export const repo = {\n  /** Counts the records. */\n  count: (): number => 0,\n};",
-      errors: [{ messageId: "canned", data: { kind: "method", name: "count" } }],
+      errors: [
+        {
+          message:
+            "[agent] method count returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 3,
+          column: 3,
+        },
+      ],
     },
     {
       name: "a bare string throw that announces a stub",
       code: "export function load(id: string): string {\n  throw 'not implemented';\n}",
       errors: [
-        { messageId: "stub", data: { kind: "function", name: "load", text: '"not implemented"' } },
+        {
+          message:
+            '[agent] function load is a stub ("not implemented"): wire up a real implementation before use',
+          line: 1,
+          column: 17,
+        },
       ],
     },
     {
       name: "angle-bracket assertions around null",
       code: "interface User { id: string }\n/** Loads the user. */\nexport function loadUser(): User {\n  return <User>(<unknown>null);\n}",
-      errors: [{ messageId: "canned" }],
+      errors: [
+        {
+          message:
+            "[agent] function loadUser returns a canned value; verify it does what its doc claims rather than standing in as a stub",
+          line: 3,
+          column: 17,
+        },
+      ],
     },
   ],
 });

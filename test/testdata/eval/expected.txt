@@ -1,0 +1,4 @@
+agentloneimpl/flag.ts:1:11: [agent] interface Clock has exactly one implementing class in this program (SystemClock); using SystemClock directly removes the interface and the indirection at its call sites
+agentloneparam/flag.ts:1:35: [agent] parameter strict of render receives true at all 2 call sites in this program; the choice it encodes is never made
+agentpassthrough/flag.ts:7:14: [agent] class Logged wraps one field and its only method forwards; callers can hold the wrapped value directly
+agentstubbody/flag.ts:2:17: [agent] function save has an empty body but its doc describes behavior: implement it or drop the claim

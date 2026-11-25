@@ -7,5 +7,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "clean", "typo", "suppressed"]
+  "include": ["src", "clean", "typo", "suppressed", "broken", "extensions"]
 }

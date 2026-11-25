@@ -54,7 +54,7 @@ export const agentStubBody = ESLintUtils.RuleCreator.withoutDocs<[], MessageId>(
     messages: {
       emptyBody:
         "[agent] {{kind}} {{name}} has an empty body but its doc describes behavior: implement it or drop the claim",
-      stub: "[agent] {{kind}} {{name}} is a {{text}} stub: wire up a real implementation before use",
+      stub: "[agent] {{kind}} {{name}} is a stub ({{text}}): wire up a real implementation before use",
       cannotFail:
         "[agent] {{kind}} {{name}} returns without doing the work its signature implies: a one-line {{kind}} that can fail but never acts is usually an unfinished stub",
       canned:

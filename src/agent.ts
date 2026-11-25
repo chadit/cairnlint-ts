@@ -1,4 +1,13 @@
-import { closeSync, constants, fchmodSync, openSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +16,7 @@ import { join } from "node:path";
  * order mirror cairnlint's DetectAgentCaller so both tools switch modes on the
  * same signal; CAIRNLINT_AGENT is the opt-in for tools that set nothing.
  */
-export const agentEnvVars = [
+const agentEnvVars = [
   "AI_AGENT",
   "AGENT",
   "CLAUDECODE",
@@ -50,4 +59,42 @@ export function writeAgentFindings(lines: readonly string[]): string {
   }
 
   return path;
+}
+
+const agentFileName = /^cairnlint-agent-\d+\.txt$/;
+
+/** An agent file older than this is a leftover from a run its caller finished reading. */
+const agentFileMaxAgeMs = 24 * 60 * 60 * 1000;
+
+/**
+ * Removes agent files more than a day old from the temp directory. A run
+ * cannot remove its own file, since its caller reads it after the run exits.
+ * Anything that cannot be listed or removed, such as another user's file in a
+ * shared /tmp, is skipped silently, because the sweep must never fail the run.
+ */
+export function sweepOldAgentFiles(): void {
+  const dir = tmpdir();
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+
+  const cutoff = Date.now() - agentFileMaxAgeMs;
+  for (const name of names.filter((fileName) => agentFileName.test(fileName))) {
+    removeIfOlder(join(dir, name), cutoff);
+  }
+}
+
+// lstat, so a symlink with a matching name is never followed or removed.
+function removeIfOlder(path: string, cutoff: number): void {
+  try {
+    const stats = lstatSync(path);
+    if (stats.isFile() && stats.mtimeMs < cutoff) {
+      unlinkSync(path);
+    }
+  } catch {
+    // Skipped on purpose: see sweepOldAgentFiles.
+  }
 }
