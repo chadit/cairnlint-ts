@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
-import { findingsFiles, runCli, tempDir, type Run } from "./cli-harness.ts";
+import { findingsFiles, runCli, tempDir, type Run, type RunOptions } from "./cli-harness.ts";
 
 /**
  * One directory per rule, named for it, holding flag.ts, which the rule
@@ -28,23 +28,43 @@ function findingLines(text: string, root: string): string[] {
     .sort();
 }
 
-// lint.sh globs the temp directory rather than parsing the summary line.
+// Always-on findings name a file under the linted tree by its absolute path,
+// which the agent pointer line and W: and E: diagnostics never start with.
+function printedFindings(run: Run, root: string): string[] {
+  return run.stderr.split("\n").filter((line) => line.startsWith(`${root}/`));
+}
+
+/**
+ * Both tiers' findings: the agent findings file, which lint.sh finds by
+ * globbing the temp directory rather than parsing the pointer line, and the
+ * always-on finding lines on stderr.
+ */
 function reportedFindings(run: Run, root: string): string[] {
-  return findingLines(
-    findingsFiles(run.tempDir)
-      .map((name) => readFileSync(join(run.tempDir, name), "utf8"))
-      .join(""),
-    root,
+  const agentFiles = findingsFiles(run.tempDir).map((name) =>
+    readFileSync(join(run.tempDir, name), "utf8"),
   );
+
+  return findingLines([...agentFiles, ...printedFindings(run, root)].join("\n"), root);
 }
 
 function recordedFindings(): string[] {
   return findingLines(readFileSync(join(corpus, "expected.txt"), "utf8"), corpus);
 }
 
+/**
+ * Checks the run warned about nothing and exited as the tool's contract
+ * says: 3 when an always-on finding printed, 0 when none did, since agent
+ * findings leave the exit code alone.
+ */
+function assertCleanExit(run: Run, root: string): void {
+  const expectedStatus = printedFindings(run, root).length > 0 ? 3 : 0;
+  assert.equal(run.status, expectedStatus, run.stderr);
+  assert.doesNotMatch(run.stderr, /^[WE]: /m);
+}
+
 /** Runs the built command over root the way lint.sh runs the published one. */
-function lintTree(root: string): Run {
-  return runCli(sourceFiles(root), { cwd: root, env: { CAIRNLINT_AGENT: "1" } });
+function lintTree(root: string, start: Pick<RunOptions, "entry"> = {}): Run {
+  return runCli(sourceFiles(root), { ...start, cwd: root, env: { CAIRNLINT_AGENT: "1" } });
 }
 
 /**
@@ -104,13 +124,28 @@ describe("eval of the built command over the recorded corpus", () => {
     lint = lintTree(corpus);
   });
 
-  it("starts, exits 0 and warns about nothing", () => {
-    assert.equal(lint.status, 0, lint.stderr);
-    assert.doesNotMatch(lint.stderr, /^[WE]: /m);
+  it("starts, exits as its findings require and warns about nothing", () => {
+    assertCleanExit(lint, corpus);
   });
 
   it("reports exactly the recorded findings", () => {
     assert.deepEqual(reportedFindings(lint, corpus), recordedFindings());
+  });
+
+  // The always-on tier ships empty, so test/always-on-cli.ts adds a rule to
+  // it that reports at the top of every file. This proves the checks above
+  // already read that tier for the day a real always-on rule lands.
+  it("collects an always-on rule's findings from stderr and accepts its exit 3", () => {
+    const run = lintTree(corpus, { entry: join(import.meta.dirname, "always-on-cli.ts") });
+    const alwaysOn = sourceFiles(corpus).map(
+      (file) => `${file}:1:1: always-on test rule linted this file`,
+    );
+
+    assertCleanExit(run, corpus);
+    assert.deepEqual(
+      reportedFindings(run, corpus),
+      findingLines([...recordedFindings(), ...alwaysOn].join("\n"), corpus),
+    );
   });
 
   it("has a must-flag and a near-miss case for every rule the built tool lists", () => {

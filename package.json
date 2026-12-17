@@ -19,7 +19,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "node --test --import ./test/setup.ts --test-global-setup=./test/build-once.ts \"test/*.test.ts\"",
-    "eval": "node --test --test-global-setup=./test/build-once.ts test/eval.ts"
+    "eval": "node --test --test-global-setup=./test/build-once.ts test/eval.ts",
+    "bump-tool-pins": "node scripts/bump-tool-pins.ts"
   },
   "dependencies": {
     "@typescript-eslint/parser": "8.73.0",

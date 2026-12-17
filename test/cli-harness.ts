@@ -48,6 +48,8 @@ export interface Run {
 
 /** How to start the CLI; every field has a default that suits most tests. */
 export interface RunOptions {
+  /** Script node runs in place of the built CLI, such as one that adds a test rule. */
+  entry?: string;
   /** Working directory; the fixture project when unset. */
   cwd?: string;
   /** Variables set after every agent variable is cleared, so a test sees only its own. */
@@ -100,7 +102,7 @@ const runTimeoutMs = 60_000;
  * coding tool.
  */
 export function runCli(args: readonly string[], options: RunOptions = {}): Run {
-  const command = [process.execPath, fromSetup(builtCliVar), ...args];
+  const command = [process.execPath, options.entry ?? fromSetup(builtCliVar), ...args];
   const runTempDir = tempDir("cairnlint-ts-e2e-");
   options.plant?.(runTempDir);
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: runTempDir };

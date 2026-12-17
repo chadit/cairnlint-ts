@@ -167,13 +167,14 @@ describe("cairnlint-ts CLI", () => {
     assert.deepEqual(readdirSync(readOnly), []);
   });
 
-  it("runs nothing outside agent mode and writes no file", () => {
+  // Every shipped rule is agent-only, so a person's run over src, which they
+  // flag, prints nothing; test/tiers.test.ts runs a rule in the always-on tier.
+  it("runs no agent-only rule outside agent mode and writes no file", () => {
     const run = runCli(["src"]);
 
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, "");
-    assert.match(run.stderr, /^W: no rules run outside agent mode/);
-    assert.doesNotMatch(run.stderr, /heuristic findings written/);
+    assert.equal(run.stderr, "");
     assert.deepEqual(findingsFiles(run.tempDir), []);
   });
 
@@ -181,7 +182,7 @@ describe("cairnlint-ts CLI", () => {
     const run = runCli(["src"], { env: Object.fromEntries(agentVars.map((key) => [key, ""])) });
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /^W: no rules run outside agent mode/);
+    assert.equal(run.stderr, "");
     assert.deepEqual(findingsFiles(run.tempDir), []);
   });
 

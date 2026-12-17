@@ -173,7 +173,6 @@ describe("sweep of old agent files", () => {
     });
 
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /^W: no rules run outside agent mode/);
     assert.deepEqual(remaining(run.tempDir, ["cairnlint-agent-1.txt"]), ["cairnlint-agent-1.txt"]);
   });
 
